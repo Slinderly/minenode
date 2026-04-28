@@ -249,8 +249,10 @@ export class BotManager extends EventEmitter {
     //    is too short for many free-tier servers.
     let detectedVersion = b.config.version || null;
     let advertisement = null;
+    let pingOk = false;
     try {
       advertisement = await this._pingWithTimeout(resolvedHost, b.config.port, 8000);
+      pingOk = true;
       const adVersion = advertisement?.version?.split('.').slice(0, 3).join('.');
       if (!detectedVersion && adVersion) {
         detectedVersion = bedrock.options?.Versions?.[adVersion] ? adVersion : null;
@@ -263,6 +265,7 @@ export class BotManager extends EventEmitter {
     } catch (err) {
       this._log(b.config.id, 'warn', `Ping failed (${err.message}); the server may be offline or unreachable.`);
     }
+    b.lastPingOk = pingOk;
 
     if (b.state !== 'connecting') return; // stopped while we were pinging
 
@@ -384,9 +387,10 @@ export class BotManager extends EventEmitter {
     });
 
     client.on('error', (err) => {
-      const msg = err?.message || String(err);
-      b.lastError = msg;
-      this._log(b.config.id, 'error', `Error: ${msg}`);
+      const raw = err?.message || String(err);
+      const friendly = this._explainConnectError(raw, b);
+      b.lastError = friendly;
+      this._log(b.config.id, 'error', `Error: ${friendly}`);
       this._handleDrop(b);
     });
   }
@@ -454,6 +458,50 @@ export class BotManager extends EventEmitter {
       });
       setTimeout(() => finish({ ok: false }), timeoutMs);
     });
+  }
+
+  /**
+   * Turn a raw bedrock-protocol/raknet error into an actionable Spanish
+   * message. The most common failure mode is "Connect timed out" after
+   * the 20s connectTimeout, which has three very different root causes
+   * depending on whether our preceding ping/probe succeeded.
+   */
+  _explainConnectError(raw, b) {
+    const lower = String(raw).toLowerCase();
+    const isTimeout =
+      lower.includes('timed out') ||
+      lower.includes('timeout') ||
+      lower.includes('etimedout');
+
+    if (isTimeout) {
+      if (b.lastPingOk) {
+        // Ping worked → host/port are correct and the server is online,
+        // but the actual login handshake never completes. On Bedrock that
+        // almost always means: (a) Xbox Live auth required (xbox-auth=true
+        // on PocketMine, online-mode=true on vanilla), (b) the server
+        // version is newer than what bedrock-protocol supports, or
+        // (c) an anti-bot plugin silently drops offline-mode logins.
+        return (
+          'Tiempo de conexión agotado tras el ping. El servidor responde, ' +
+          'pero rechaza el login. Causas habituales: ' +
+          '1) xbox-auth=true / online-mode=true en server.properties ' +
+          '(MineNode solo soporta modo offline); ' +
+          '2) versión del servidor más nueva que la soportada por la librería ' +
+          '(prueba a fijar una versión concreta en el formulario); ' +
+          '3) un plugin anti-bot que descarta logins offline silenciosamente.'
+        );
+      }
+      // Ping never replied either → no UDP traffic getting through.
+      return (
+        'Tiempo de conexión agotado y el ping tampoco respondió. ' +
+        'Verifica que el host y el puerto sean los correctos (el puerto ' +
+        'Bedrock suele ser 19132 o el que indica el panel de tu host, ' +
+        'no el puerto del panel web). Confirma también que el servidor ' +
+        'esté encendido y acepte tráfico UDP entrante.'
+      );
+    }
+
+    return raw;
   }
 
   _pingWithTimeout(host, port, timeoutMs) {
