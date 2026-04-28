@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MineNode — Bedrock AFK Manager</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='12' fill='%2342a04b'/><text x='50%25' y='58%25' font-size='40' text-anchor='middle' fill='white' font-family='monospace' font-weight='bold'>M</text></svg>" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">M</div>
+        <div>
+          <h1>MineNode</h1>
+          <p>Bot AFK para servidores Minecraft Bedrock</p>
+        </div>
+      </div>
+      <div id="ws-status" class="ws-status offline" title="Estado del canal en vivo">
+        <span class="dot"></span><span class="label">conectando…</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="card">
+        <h2>Agregar servidor</h2>
+        <form id="add-form" class="grid">
+          <label>
+            <span>Nombre</span>
+            <input name="name" placeholder="Mi servidor" required />
+          </label>
+          <label>
+            <span>Host / IP</span>
+            <input name="host" placeholder="play.example.net" required />
+          </label>
+          <label>
+            <span>Puerto</span>
+            <input name="port" type="number" min="1" max="65535" value="19132" required />
+          </label>
+          <label>
+            <span>Usuario</span>
+            <input name="username" placeholder="MineNodeBot" />
+          </label>
+          <label>
+            <span>Versión (opcional)</span>
+            <input name="version" placeholder="auto" />
+          </label>
+          <label>
+            <span>Anti-AFK cada (s)</span>
+            <input name="antiAfkInterval" type="number" min="5" max="600" value="30" />
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" name="autoReconnect" checked />
+            <span>Reconexión automática</span>
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" name="antiAfk" checked />
+            <span>Anti-AFK activo</span>
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" name="offline" checked />
+            <span>Modo offline (sin Xbox Live)</span>
+          </label>
+          <div class="actions full">
+            <button type="submit" class="primary">Agregar bot</button>
+            <span id="form-error" class="error"></span>
+          </div>
+        </form>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>Bots configurados</h2>
+          <span id="bot-count" class="muted">0 bots</span>
+        </div>
+        <div id="bots" class="bots"></div>
+        <p id="empty" class="empty">Aún no hay bots. Agrega uno arriba para empezar a mantener tu servidor encendido.</p>
+      </section>
+    </main>
+
+    <footer>
+      <p>MineNode · Mantén tu servidor Bedrock activo simulando un jugador real.</p>
+    </footer>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

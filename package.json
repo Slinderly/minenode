@@ -1,0 +1,21 @@
+{
+  "name": "minenode",
+  "version": "1.0.0",
+  "description": "AFK bot manager for Minecraft Bedrock servers",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "postinstall": "node scripts/patch-bedrock.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bedrock-protocol": "^3.55.0",
+    "express": "^5.2.1",
+    "nanoid": "^5.1.9",
+    "ws": "^8.20.0"
+  }
+}
