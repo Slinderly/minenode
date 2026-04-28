@@ -39,7 +39,9 @@ data/servers.json      # Persisted bot list (gitignored)
 
 ## Notes
 
-- npm install must use `--ignore-scripts` to skip the optional `raknet-native` C++ build; `scripts/patch-bedrock.mjs` (postinstall) rewrites `node_modules/bedrock-protocol/src/createClient.js` to use the pure-JS `jsp-raknet` backend, and `botManager.js` passes `raknetBackend: 'jsp-raknet'` for the connect path too.
+- npm install must use `--ignore-scripts` to skip the optional `raknet-native` C++ build; `scripts/patch-bedrock.mjs` (postinstall) does two things:
+  1. Rewrites `node_modules/bedrock-protocol/src/createClient.js` to use the pure-JS `jsp-raknet` backend, and `botManager.js` passes `raknetBackend: 'jsp-raknet'` for the connect path too.
+  2. **Bumps `RAKNET_PROTOCOL` from 10 to 11 in `node_modules/jsp-raknet/js/Client.js`.** This is critical: jsp-raknet upstream is stuck on RakNet protocol 10, but every modern Bedrock server (PocketMine-MP, vanilla bedrock-server, Magmanode, Aternos) uses 11. Without this patch the server replies with `INCOMPATIBLE_PROTOCOL_VERSION` (0x19) and jsp-raknet silently retries with smaller MTU values forever, eventually firing a misleading "Raknet Connected!" log even though no real connection exists.
 - Anti-AFK sends a small `player_auth_input` movement; if the server rejects it, falls back to a chat keep-alive.
 - Reconnect uses exponential backoff capped at 60s.
 - `process.on('unhandledRejection'/'uncaughtException')` handlers in `server.js` catch raknet runtime errors so a single bad server can't crash the whole process.
@@ -63,5 +65,7 @@ MineNode works with Bedrock servers that accept **offline-mode** logins: self-ho
 - `OPEN_CONNECTION_REQUEST_1` is answered, but **the server intermittently sets `useSecurity=1` in `REPLY_1` with a 4-byte rotating cookie**. No public RakNet client (`raknet-native`, `raknet-node`, `jsp-raknet`) echoes that cookie correctly in `REQUEST_2`, so the handshake silently dies.
 - Even when security is off and the raw RakNet handshake completes (we verified `REPLY_2` arrives), Aternos's Bedrock server **requires Xbox Live (online-mode) authentication** and immediately closes the connection on offline-mode logins.
 - Their idle-shutdown timer kicks back in within minutes, so a bot that did connect would still get killed.
+
+**PocketMine-MP servers (Magmanode, etc.)** work *if and only if* the server has `xbox-auth=false` in `server.properties`. With `xbox-auth=true` (PocketMine's default), the server kicks the bot with `Packet processing error (Error ID: …)` immediately after LOGIN because it can't validate the missing Xbox Live JWT chain.
 
 The UI carries a yellow notice card explaining this so users don't waste time debugging on their end.

@@ -111,6 +111,19 @@ main {
   margin: 0.4rem 0;
 }
 
+.card.notice .config-list {
+  margin: 0.4rem 0 0.6rem 1.2rem;
+  padding: 0;
+  line-height: 1.7;
+}
+
+.card.notice code {
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.88rem;
+}
+
 .card {
   background: var(--panel);
   border: 1px solid var(--border);

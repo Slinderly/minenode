@@ -25,18 +25,21 @@
       <section class="card notice">
         <h2>Compatibilidad de servidores</h2>
         <p>
-          MineNode funciona con servidores Minecraft Bedrock que aceptan
-          conexiones en <strong>modo offline</strong> (sin Xbox Live):
-          servidores auto-hospedados, NetherGames, MineVille y la mayoría
-          de hosts de pago.
+          MineNode funciona con servidores Bedrock que aceptan logins en
+          <strong>modo offline</strong>. En tu <code>server.properties</code>
+          asegúrate de tener:
         </p>
+        <ul class="config-list">
+          <li><code>xbox-auth=false</code> &nbsp;(PocketMine / Magmanode)</li>
+          <li><code>online-mode=false</code> &nbsp;(vanilla bedrock-server)</li>
+        </ul>
         <p class="warning">
-          <strong>Aternos gratuito no es compatible.</strong> Sus servidores
-          exigen autenticación con Xbox Live y aplican protecciones
-          anti-bot (cookies RakNet rotativas) que las librerías públicas
-          de Bedrock no pueden eludir. Verás el bot en estado
-          <em>conectando…</em> seguido de <em>tiempo agotado</em> en bucle.
-          Esto es una limitación del proveedor, no de MineNode.
+          <strong>Aternos gratuito no es compatible:</strong> obliga a usar
+          Xbox Live y aplica cookies RakNet anti-bot que las librerías
+          públicas no pueden eludir. Si ves
+          <em>"Packet processing error"</em> en los logs del bot, es que el
+          servidor tiene Xbox auth activado — desactívalo en
+          <code>server.properties</code> y reinicia el servidor.
         </p>
       </section>
 
