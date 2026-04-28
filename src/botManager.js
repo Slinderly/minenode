@@ -3,6 +3,10 @@ import { EventEmitter } from 'events';
 import { nanoid } from 'nanoid';
 import fs from 'fs';
 import path from 'path';
+import dns from 'dns/promises';
+import net from 'net';
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
 
 const DATA_DIR = path.resolve('data');
 const STORE_FILE = path.join(DATA_DIR, 'servers.json');
@@ -192,23 +196,142 @@ export class BotManager extends EventEmitter {
     this.emit('update', this._serialize(b));
   }
 
-  _connect(b) {
+  async _connect(b) {
     if (b.state === 'connecting' || b.state === 'connected') return;
     b.state = 'connecting';
     b.attempts += 1;
     b.lastError = null;
-    this._log(b.config.id, 'info', `Connecting to ${b.config.host}:${b.config.port} as ${b.config.username} (attempt ${b.attempts})`);
+    this._log(b.config.id, 'info', `Pinging ${b.config.host}:${b.config.port} (attempt ${b.attempts})`);
+    this.emit('update', this._serialize(b));
+
+    // 1) Resolve hostname → IP up front. raknet-node's Rust core panics
+    //    with AddrParseError when given a hostname, both for ping and
+    //    connect. We also keep the resolved IP for the actual connect.
+    let resolvedHost = b.config.host;
+    try {
+      resolvedHost = await this._resolveHost(b.config.host);
+      if (resolvedHost !== b.config.host) {
+        this._log(b.config.id, 'info', `Resolved ${b.config.host} → ${resolvedHost}`);
+      }
+    } catch (err) {
+      this._log(b.config.id, 'warn', `DNS lookup failed: ${err.message}`);
+    }
+
+    // 2a) Probe for RakNet security cookies (Aternos anti-bot signature).
+    //     If the server requires cookies, no public RakNet client can
+    //     complete the handshake — bail early with a clear message
+    //     instead of hammering the server with timeouts.
+    try {
+      const probe = await this._probeRakNetSecurity(resolvedHost, b.config.port);
+      if (probe.ok && probe.useSecurity) {
+        const msg =
+          'El servidor exige cookies de seguridad RakNet (protección anti-bot, ' +
+          'típica de Aternos gratuito). Las librerías públicas de Minecraft Bedrock ' +
+          'no pueden completar este handshake. Prueba con un servidor que no use ' +
+          'esta protección (auto-hospedado, NetherGames, MineVille, hosts de pago, etc.).';
+        this._log(b.config.id, 'error', msg);
+        b.lastError = msg;
+        b.state = 'error';
+        this.emit('update', this._serialize(b));
+        // Reconnect at a slow cadence — maybe the host disables the
+        // protection at some point — but don't spam with fast retries.
+        this._scheduleReconnect(b, 60_000);
+        return;
+      }
+    } catch (_) {
+      // Probe failure is non-fatal; fall through to the regular connect path.
+    }
+
+    // 2) Ping ourselves with a generous timeout to (a) confirm reachability,
+    //    (b) auto-detect the protocol version, (c) detect the sleeping
+    //    Aternos / free-host signature so we can warn the user clearly.
+    //    bedrock-protocol's internal ping has a 1s hardcoded timeout which
+    //    is too short for many free-tier servers.
+    let detectedVersion = b.config.version || null;
+    let advertisement = null;
+    try {
+      advertisement = await this._pingWithTimeout(resolvedHost, b.config.port, 8000);
+      const adVersion = advertisement?.version?.split('.').slice(0, 3).join('.');
+      if (!detectedVersion && adVersion) {
+        detectedVersion = bedrock.options?.Versions?.[adVersion] ? adVersion : null;
+      }
+      this._log(
+        b.config.id,
+        'info',
+        `Server replied: "${advertisement.motd || '?'}" v${advertisement.version || '?'} (${advertisement.playersOnline || 0}/${advertisement.playersMax || 0})`,
+      );
+    } catch (err) {
+      this._log(b.config.id, 'warn', `Ping failed (${err.message}); the server may be offline or unreachable.`);
+    }
+
+    if (b.state !== 'connecting') return; // stopped while we were pinging
+
+    // Detect the "server is asleep" signature used by Aternos and similar
+    // free hosts: the load balancer answers pings with motd="Offline" and
+    // playersMax=1, but rejects every actual connection attempt until the
+    // owner manually starts the server from the host's dashboard.
+    const isSleeping =
+      advertisement &&
+      (String(advertisement.motd).toLowerCase() === 'offline' ||
+        String(advertisement.levelName).toLowerCase() === 'aternos') &&
+      Number(advertisement.playersMax) <= 1;
+
+    if (isSleeping) {
+      const msg =
+        'El servidor parece estar apagado (Aternos/host gratuito). Inícialo desde el panel de tu host; MineNode intentará entrar cuando esté encendido.';
+      b.lastError = msg;
+      this._log(b.config.id, 'warn', msg);
+      b.state = 'sleeping';
+      this.emit('update', this._serialize(b));
+      // Slow polling — keep checking every 30s if the server has woken up.
+      if (b.reconnectTimer) clearTimeout(b.reconnectTimer);
+      if (!b.config.autoReconnect) {
+        b.state = 'stopped';
+        this.emit('update', this._serialize(b));
+        return;
+      }
+      b.reconnectTimer = setTimeout(() => {
+        b.reconnectTimer = null;
+        this._connect(b);
+      }, 30000);
+      return;
+    }
+
+    this._log(
+      b.config.id,
+      'info',
+      `Connecting as ${b.config.username}${detectedVersion ? ` using v${detectedVersion}` : ''}`,
+    );
     this.emit('update', this._serialize(b));
 
     const opts = {
-      host: b.config.host,
+      host: resolvedHost,
       port: b.config.port,
       username: b.config.username,
       offline: b.config.offline !== false,
-      useNativeRaknet: false,
-      conLog: () => {},
+      // Pure-JS RakNet implementation (no native build tools needed and
+      // no Rust runtime panics on hostnames or mid-handshake timeouts).
+      raknetBackend: 'jsp-raknet',
+      // Critical: many hosts (Aternos, etc.) advertise an *internal* portV4 in
+      // the ping response that is NOT externally reachable. Disabling
+      // followPort keeps us connecting on the original public port the user
+      // typed in the UI.
+      followPort: false,
+      // We did our own ping above with a longer timeout — skip the built-in
+      // 1-second ping that fails on slower hosts.
+      skipPing: true,
+      conLog: (...args) => {
+        const id = b.config.id;
+        const msg = args
+          .map((a) => (typeof a === 'string' ? a : JSON.stringify(a)))
+          .join(' ');
+        // Forward bedrock-protocol's internal log to our per-bot log
+        // (helps diagnose handshake issues mid-flight).
+        this._log(id, 'info', `[bedrock] ${msg.slice(0, 240)}`);
+      },
+      connectTimeout: 20000,
     };
-    if (b.config.version) opts.version = b.config.version;
+    if (detectedVersion) opts.version = detectedVersion;
 
     let client;
     try {
@@ -284,7 +407,65 @@ export class BotManager extends EventEmitter {
     this._scheduleReconnect(b);
   }
 
-  _scheduleReconnect(b) {
+  async _resolveHost(host) {
+    if (net.isIP(host)) return host;
+    const records = await dns.lookup(host, { family: 4 });
+    return records.address;
+  }
+
+  /**
+   * Send a raw RakNet OPEN_CONNECTION_REQUEST_1 and inspect the REPLY_1.
+   * Aternos and a few other free hosts enable RakNet security cookies
+   * (the `useSecurity` byte in REPLY_1) as anti-bot protection. No public
+   * RakNet client implementation (raknet-native, raknet-node, jsp-raknet)
+   * echoes this cookie back in REQUEST_2, so the server silently drops
+   * subsequent packets and we see only a generic "Connect timed out".
+   * This probe lets us surface a clear Spanish warning instead.
+   */
+  async _probeRakNetSecurity(ip, port, timeoutMs = 4000) {
+    return new Promise((resolve) => {
+      const dgram = require('node:dgram');
+      const sock = dgram.createSocket('udp4');
+      const magic = Buffer.from(
+        '00ffff00fefefefefdfdfdfd12345678',
+        'hex',
+      );
+      let done = false;
+      const finish = (result) => {
+        if (done) return;
+        done = true;
+        try { sock.close(); } catch (_) {}
+        resolve(result);
+      };
+      sock.on('error', () => finish({ ok: false }));
+      sock.on('message', (msg) => {
+        if (msg[0] !== 0x06 || msg.length < 27) return;
+        const useSecurity = msg[25] === 1;
+        finish({ ok: true, useSecurity });
+      });
+      const req1 = Buffer.concat([
+        Buffer.from([0x05]),
+        magic,
+        Buffer.from([0x0b]),
+        Buffer.alloc(1400, 0),
+      ]);
+      sock.send(req1, port, ip, (err) => {
+        if (err) finish({ ok: false });
+      });
+      setTimeout(() => finish({ ok: false }), timeoutMs);
+    });
+  }
+
+  _pingWithTimeout(host, port, timeoutMs) {
+    return Promise.race([
+      bedrock.ping({ host, port }),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('ping timeout')), timeoutMs),
+      ),
+    ]);
+  }
+
+  _scheduleReconnect(b, fixedDelayMs = null) {
     if (!b.config.autoReconnect) {
       this._log(b.config.id, 'info', 'Auto-reconnect disabled');
       b.state = 'stopped';
@@ -292,7 +473,9 @@ export class BotManager extends EventEmitter {
       return;
     }
     if (b.reconnectTimer) clearTimeout(b.reconnectTimer);
-    const delay = Math.min(60000, 3000 * Math.pow(1.5, Math.min(b.attempts, 8)));
+    const delay =
+      fixedDelayMs ??
+      Math.min(60000, 3000 * Math.pow(1.5, Math.min(b.attempts, 8)));
     this._log(b.config.id, 'info', `Reconnecting in ${Math.round(delay / 1000)}s`);
     b.reconnectTimer = setTimeout(() => {
       b.reconnectTimer = null;

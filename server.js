@@ -10,6 +10,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 5000;
 const HOST = '0.0.0.0';
 
+// raknet-node (the Rust-based RakNet binding) sometimes throws
+// `Elapsed(())` rejections from its tokio runtime when a remote server
+// stops responding mid-handshake. They reach Node as unhandledRejections —
+// we log them instead of letting them crash the whole process.
+process.on('unhandledRejection', (reason) => {
+  const msg = reason?.message || String(reason);
+  console.warn('[unhandledRejection]', msg);
+});
+process.on('uncaughtException', (err) => {
+  console.warn('[uncaughtException]', err?.message || err);
+});
+
 const app = express();
 app.use(express.json());
 

@@ -44,11 +44,12 @@ function botCard(bot) {
     connected: 'Conectado',
     connecting: 'Conectando',
     disconnected: 'Desconectado',
+    sleeping: 'Servidor dormido',
     stopped: 'Detenido',
     error: 'Error',
   }[bot.state] || bot.state;
 
-  const isRunning = bot.state === 'connected' || bot.state === 'connecting';
+  const isRunning = bot.state === 'connected' || bot.state === 'connecting' || bot.state === 'sleeping';
 
   return `
     <div class="bot" data-id="${bot.id}">

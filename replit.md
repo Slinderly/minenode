@@ -39,6 +39,29 @@ data/servers.json      # Persisted bot list (gitignored)
 
 ## Notes
 
-- npm install must use `--ignore-scripts` to skip the optional `raknet-native` C++ build; the bot manager opts into the JS raknet implementation.
+- npm install must use `--ignore-scripts` to skip the optional `raknet-native` C++ build; `scripts/patch-bedrock.mjs` (postinstall) rewrites `node_modules/bedrock-protocol/src/createClient.js` to use the pure-JS `jsp-raknet` backend, and `botManager.js` passes `raknetBackend: 'jsp-raknet'` for the connect path too.
 - Anti-AFK sends a small `player_auth_input` movement; if the server rejects it, falls back to a chat keep-alive.
 - Reconnect uses exponential backoff capped at 60s.
+- `process.on('unhandledRejection'/'uncaughtException')` handlers in `server.js` catch raknet runtime errors so a single bad server can't crash the whole process.
+
+## Connection pipeline
+
+For each connect attempt:
+
+1. **DNS resolve** the host to an IPv4 address (raknet-node panics on hostnames; jsp-raknet doesn't, but a stable IP avoids per-attempt DNS variance).
+2. **RakNet security probe** (raw `OPEN_CONNECTION_REQUEST_1` + decode `REPLY_1`). If `useSecurity=1`, bail out with a Spanish "RakNet security cookies required" error and slow-retry every 60s. No public RakNet client implements the cookie echo.
+3. **Bedrock ping** with an 8s timeout (the built-in 1s timeout is too short for free hosts). Auto-detects protocol version. If MOTD looks like Aternos's "Offline" sleeping signature, set state to `sleeping` and slow-poll every 30s.
+4. **Connect** with `followPort:false` (free hosts often advertise an unreachable internal port in `portV4`), `skipPing:true`, and `connectTimeout:20000`. `conLog` is forwarded into the per-bot log buffer for diagnostics.
+
+## Server compatibility (important)
+
+MineNode works with Bedrock servers that accept **offline-mode** logins: self-hosted servers, NetherGames, MineVille, most paid hosts.
+
+**Aternos free tier is fundamentally incompatible** for AFK bots, regardless of which client library you pick. We confirmed each layer of their protection:
+
+- The hostname resolves and pings work — `bedrock.ping()` returns the real MOTD.
+- `OPEN_CONNECTION_REQUEST_1` is answered, but **the server intermittently sets `useSecurity=1` in `REPLY_1` with a 4-byte rotating cookie**. No public RakNet client (`raknet-native`, `raknet-node`, `jsp-raknet`) echoes that cookie correctly in `REQUEST_2`, so the handshake silently dies.
+- Even when security is off and the raw RakNet handshake completes (we verified `REPLY_2` arrives), Aternos's Bedrock server **requires Xbox Live (online-mode) authentication** and immediately closes the connection on offline-mode logins.
+- Their idle-shutdown timer kicks back in within minutes, so a bot that did connect would still get killed.
+
+The UI carries a yellow notice card explaining this so users don't waste time debugging on their end.

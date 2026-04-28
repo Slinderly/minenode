@@ -95,6 +95,22 @@ main {
   gap: 28px;
 }
 
+.card.notice {
+  border-left: 3px solid var(--yellow);
+  background: linear-gradient(180deg, #2a2419 0%, var(--panel) 100%);
+}
+
+.card.notice .warning {
+  color: var(--yellow);
+  font-size: 0.92rem;
+  margin-top: 0.6rem;
+}
+
+.card.notice p {
+  line-height: 1.5;
+  margin: 0.4rem 0;
+}
+
 .card {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -235,6 +251,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .state.disconnected { color: var(--muted); }
 .state.error { color: var(--red); border-color: rgba(224, 86, 86, 0.35); background: rgba(224, 86, 86, 0.08); }
 .state.stopped { color: var(--muted); }
+.state.sleeping { color: #b08be8; border-color: rgba(176, 139, 232, 0.35); background: rgba(176, 139, 232, 0.08); }
 
 .meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 14px; font-size: 12px; color: var(--muted); }
 .meta b { color: var(--text); font-weight: 600; }
