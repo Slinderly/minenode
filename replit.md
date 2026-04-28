@@ -37,6 +37,17 @@ data/servers.json      # Persisted bot list (gitignored)
 
 `Start application` runs `npm start` (= `node server.js`) on port 5000.
 
+## Deploying to Railway
+
+Replit's dev container does not have UDP egress that works with Bedrock RakNet, so the bots can never complete the handshake from here. Railway (and any normal cloud VM) does. Files added for Railway:
+
+- `railway.json` — Nixpacks build with `npm install --ignore-scripts && node scripts/patch-bedrock.mjs` (the `--ignore-scripts` is mandatory: it skips the `raknet-native` C++ build, which fails everywhere without a full toolchain; we still run the Bedrock patch manually). Start command is `node server.js`. Healthcheck hits `/api/health`.
+- `.nvmrc` — pins Node 20 for Nixpacks.
+
+Server already binds to `process.env.PORT || 5000`, which is what Railway needs.
+
+**Persistence note:** `data/servers.json` is on the local filesystem (`data/` is gitignored). Railway's filesystem is ephemeral, so bot configs are wiped on every redeploy unless a Volume is mounted at `/app/data`.
+
 ## Notes
 
 - npm install must use `--ignore-scripts` to skip the optional `raknet-native` C++ build; `scripts/patch-bedrock.mjs` (postinstall) does two things:
